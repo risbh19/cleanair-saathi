@@ -26,6 +26,25 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(body["hourly_subindex_estimate"]["value"], 323)
         self.assertEqual(body["valid_hours"], 24)
 
+    def test_fixture_mean_has_legacy_name_and_alias(self):
+        body = self.client.get("/air/now?lat=28.61&lon=77.21").json()
+        self.assertIn("mean_24h_pm25_ug_m3", body)
+        self.assertIn("mean_24h", body)
+        self.assertEqual(body["mean_24h_pm25_ug_m3"], 107.375)
+        self.assertEqual(body["mean_24h"], 107.375)
+
+    def test_mean_fields_are_null_together_without_enough_history(self):
+        series, reference = app.state.snapshot
+        # Fewer than 16 valid hours up to the reference hour cannot produce a mean.
+        recent = sorted(hour for hour in series if hour <= reference)[-5:]
+        app.state.snapshot = ({hour: series[hour] for hour in recent}, reference)
+        body = self.client.get("/air/now").json()
+        self.assertEqual(body["valid_hours"], 5)
+        self.assertIn("mean_24h_pm25_ug_m3", body)
+        self.assertIn("mean_24h", body)
+        self.assertIsNone(body["mean_24h_pm25_ug_m3"])
+        self.assertIsNone(body["mean_24h"])
+
     def test_forecast_from_fixed_demo_hour(self):
         body = self.client.get("/air/forecast").json()
         self.assertEqual(body["available_hours"], 48)

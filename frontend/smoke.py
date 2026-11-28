@@ -1,18 +1,49 @@
-"""Exercise the running fixture UI, API and database with a fresh browser session."""
+"""Exercise the running fixture UI, API and database with a fresh browser session.
+
+Run it against a production build (the service worker is only registered there).
+"""
 import os
 import re
+import uuid
 
 from playwright.sync_api import expect, sync_playwright
+
+URL = os.getenv("UI_URL", "http://127.0.0.1:5173")
+VIEWPORT = {"width": 390, "height": 844}
+
+
+def watch(page):
+    """Record uncaught page errors, console errors and household lookups."""
+    seen = {"page_errors": [], "console_errors": [], "lookups": []}
+    page.on("pageerror", lambda exc: seen["page_errors"].append(str(exc)))
+    page.on("console", lambda msg: msg.type == "error" and seen["console_errors"].append(msg.text))
+    page.on("response", lambda res: res.url.endswith("/households/me")
+            and seen["lookups"].append(res.status))
+    return seen
+
+
+def open_offline_demo(page):
+    page.get_by_role("button", name="Open offline demo").click()
+    expect(page.get_by_role("heading", name="Offline demo", exact=True)).to_be_visible()
+    expect(page.get_by_text("Synthetic Delhi data and an example household", exact=False)).to_be_visible()
+    page.get_by_text("48-hour example forecast", exact=True).click()
+    expect(page.get_by_role("listitem")).to_have_count(48)
 
 
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch(executable_path=os.getenv("CHROME_BIN"))
-    page = browser.new_page(viewport={"width": 390, "height": 844})
-    errors = []
-    page.on("pageerror", lambda exc: errors.append(str(exc)))
-    page.goto(os.getenv("UI_URL", "http://127.0.0.1:5173"))
+    page = browser.new_page(viewport=VIEWPORT)
+    first_visit = watch(page)
+    errors = first_visit["page_errors"]
+    page.goto(URL)
     expect(page.get_by_text("Very poor", exact=True).first).to_be_visible()
     expect(page.get_by_text("No effective CAQM order has been recorded.")).to_be_visible()
+    # A brand-new session needs no household lookup, so the first visit is quiet and ready for setup.
+    page.wait_for_load_state("networkidle")
+    expect(page.get_by_role("button", name="Set up household")).to_be_visible()
+    assert first_visit["lookups"] == [], first_visit["lookups"]
+    assert first_visit["console_errors"] == [], first_visit["console_errors"]
+    assert first_visit["page_errors"] == [], first_visit["page_errors"]
     page.get_by_role("button", name="Ask Saathi", exact=True).click()
     page.get_by_label("Question", exact=True).fill("How do I choose CADR?")
     page.get_by_role("button", name="Ask", exact=True).click()
@@ -45,6 +76,8 @@ with sync_playwright() as playwright:
     expect(page.get_by_role("button", name="Central Delhi")).to_be_visible()
     expect(page.get_by_role("heading", name="Household action plan")).to_be_visible()
     expect(page.get_by_text("Choose where to wait", exact=True)).to_be_visible()
+    # The saved token is an existing session: reload restores its household through one lookup.
+    assert first_visit["lookups"] == [200], first_visit["lookups"]
     page.get_by_text("Example CO₂ difference", exact=False).click()
     expect(page.get_by_role("link", name="Source (2015)").first).to_be_visible()
     progress = page.get_by_label("Progress · ").first
@@ -146,10 +179,43 @@ with sync_playwright() as playwright:
                          .map(v => ({id:v.id, targets:v.nodes.map(n => n.target)}));
         }""")
         assert not findings, findings
-    page.evaluate("window.dispatchEvent(new Event('offline'))")
+    # The demo control does not depend on navigator.onLine, so it is available (in Hindi too) while online.
     page.get_by_role("button", name="ऑफ़लाइन डेमो खोलें").click()
     expect(page.get_by_role("heading", name="ऑफ़लाइन डेमो", exact=True)).to_be_visible()
     page.get_by_text("48 घंटे का उदाहरण पूर्वानुमान", exact=True).click()
     expect(page.get_by_role("listitem")).to_have_count(48)
     assert not errors, errors
+
+    # A valid token that already exists but has no household still looks it up (expected 404) and offers setup.
+    returning_context = browser.new_context(viewport=VIEWPORT)
+    returning_context.add_init_script(
+        f"if (!localStorage.getItem('saathi.session')) localStorage.setItem('saathi.session', '{uuid.uuid4()}')")
+    returning_page = returning_context.new_page()
+    returning = watch(returning_page)
+    returning_page.goto(URL)
+    expect(returning_page.get_by_text("Very poor", exact=True).first).to_be_visible()
+    returning_page.get_by_role("button", name="Household", exact=True).click()
+    expect(returning_page.get_by_label("Locality", exact=True)).to_be_visible()
+    assert returning["lookups"] == [404], returning["lookups"]
+    assert returning["page_errors"] == [], returning["page_errors"]
+    returning_context.close()
+
+    # Real offline mode: once the worker controls the page, the demo opens and survives an offline reload.
+    # Console errors are only observed here, since failed API calls are expected while offline.
+    offline_context = browser.new_context(viewport=VIEWPORT)
+    # Some browsers keep reporting online after a reload without a network, so make that case deterministic.
+    offline_context.add_init_script("Object.defineProperty(navigator, 'onLine', {get: () => true})")
+    offline_page = offline_context.new_page()
+    offline = watch(offline_page)
+    offline_page.goto(URL)
+    expect(offline_page.get_by_text("Very poor", exact=True).first).to_be_visible()
+    offline_page.wait_for_function("navigator.serviceWorker.controller !== null")
+    offline_context.set_offline(True)
+    open_offline_demo(offline_page)
+    offline_page.reload()
+    print("offline reload: navigator.onLine =", offline_page.evaluate("navigator.onLine"))
+    open_offline_demo(offline_page)
+    assert offline["page_errors"] == [], offline["page_errors"]
+    print("offline console errors (observed, expected):", len(offline["console_errors"]))
+    offline_context.close()
     browser.close()

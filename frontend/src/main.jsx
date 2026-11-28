@@ -23,13 +23,18 @@ function Dashboard({ lang, setLang }) {
       setState("loading");
       try {
         let token = localStorage.getItem("saathi.session");
-        if (!token) {
+        // A token created during this initialization cannot own a household
+        // yet, so skip the lookup that would only return an expected 404.
+        const created = !token;
+        if (created) {
           token = crypto.randomUUID();
           localStorage.setItem("saathi.session", token);
         }
         const auth = { Authorization: "Bearer " + token };
         setHeaders(auth);
-        const saved = await api("/households/me", { headers: auth });
+        const saved = created
+          ? null
+          : await api("/households/me", { headers: auth });
         if (current) {
           setProfile(saved);
           setState("ready");
@@ -45,17 +50,6 @@ function Dashboard({ lang, setLang }) {
       current = false;
     };
   }, [attempt]);
-  const [offline, setOffline] = useState(!navigator.onLine);
-  useEffect(() => {
-    function reconnect() { setOffline(false); }
-    function disconnect() { setOffline(true); }
-    window.addEventListener("online", reconnect);
-    window.addEventListener("offline", disconnect);
-    return () => {
-      window.removeEventListener("online", reconnect);
-      window.removeEventListener("offline", disconnect);
-    };
-  }, []);
   const pages = [
     ["today", t("Today", "आज")],
     ["community", t("Community", "समुदाय")],
@@ -91,7 +85,8 @@ function Dashboard({ lang, setLang }) {
         ))}
       </nav>
       <main>
-        {offline && page !== "demo" && <button onClick={() => go("demo")}>{t("Open offline demo", "ऑफ़लाइन डेमो खोलें")}</button>}
+        {/* Always available: navigator.onLine can report true while offline. */}
+        {page !== "demo" && <button onClick={() => go("demo")}>{t("Open offline demo", "ऑफ़लाइन डेमो खोलें")}</button>}
         {page === "demo" && <OfflineDemo lang={lang} />}
         {page === "community" && <Community key={profile?.id || "guest"} profile={profile} headers={headers} />}
         {page === "today" && (

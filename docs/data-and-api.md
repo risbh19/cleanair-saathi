@@ -10,6 +10,8 @@ The engine interpolates between the published PM2.5 breakpoints and truncates to
 
 A 24-hour estimate requires at least 16 distinct valid hourly slots. The official overall AQI also requires multiple pollutants. All figures here represent the PM2.5 component.
 
+`GET /air/now` reports the 24-hour mean PM2.5 concentration in µg/m³ as `mean_24h`. It also keeps the original field `mean_24h_pm25_ug_m3`, so existing clients continue to work. `mean_24h` is an alias: both fields come from the same calculation, use the same unit and always carry the same value. Both are present in every successful response and both are `null` when no mean can be calculated, meaning fewer than 16 valid hourly slots or no regional-model history (for example when a fresh station reading is served while the model is unavailable). In fixture mode both equal 107.375.
+
 [National AQI methodology and worked examples](https://ies.gov.in/arthapedia/concept/national-air-quality-index)
 
 To supply your own single-location series to the CLI, create a CSV with columns `timestamp,pm25_ug_m3`. Each timestamp must have an explicit UTC offset and lie on a UTC hour boundary. Omit missing hours. Duplicate hours, negative concentrations and non-finite values cause an error. Pass `--as-of` with an offset-aware hour to choose the reporting window. The default uses the latest hour in the file.
@@ -82,7 +84,7 @@ In live mode, set `OPENAQ_API_KEY` in the backend environment or local Compose `
 
 `GET /air/now?lat=28.61&lon=77.21` selects up to three nearest reporting stations with readings less than three hours old. It uses one reading per station and returns their median in µg/m³. The current timestamp and age describe the oldest contributor. The response lists each station, original provider, timestamp, concentration, distance and OpenAQ location link. The PM2.5 sub-index is an estimate from this median. The dashboard uses the saved household coordinates when available.
 
-When station readings expire, current conditions fall back to CAMS with its timestamp and stale flag. The 24-hour component and forecast use the regional model independently. A fresh station result can still be served while the model is unavailable, in which case the 24-hour fields are empty. Fixture mode remains synthetic. See the [OpenAQ terms of use](https://docs.openaq.org/about/terms) and original providers’ licensing information when reusing observations.
+When station readings expire, current conditions fall back to CAMS with its timestamp and stale flag. The 24-hour component and forecast use the regional model independently. A fresh station result can still be served while the model is unavailable, in which case the 24-hour fields (`mean_24h`, `mean_24h_pm25_ug_m3` and `pm25_subindex_24h`) are `null`. Fixture mode remains synthetic. See the [OpenAQ terms of use](https://docs.openaq.org/about/terms) and original providers’ licensing information when reusing observations.
 
 ## Delhi-NCR GRAP orders
 
