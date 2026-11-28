@@ -63,11 +63,15 @@ class StationTests(unittest.TestCase):
             result = client.get("/air/now?lat=28.61&lon=77.24").json()
             self.assertEqual(result["hourly_pm25_ug_m3"], 90)
             self.assertEqual(result["mean_24h_pm25_ug_m3"], 120)
+            self.assertEqual(result["mean_24h"], 120)
             self.assertIn("CAMS", result["average_source"])
             app.state.snapshot = None
             result = client.get("/air/now").json()
             self.assertEqual(len(result["stations"]), 3)
+            self.assertIn("mean_24h_pm25_ug_m3", result)
+            self.assertIn("mean_24h", result)
             self.assertIsNone(result["mean_24h_pm25_ug_m3"])
+            self.assertIsNone(result["mean_24h"])
             self.assertEqual(client.get("/air/forecast").status_code, 503)
             app.state.snapshot = ({self.hour: 120}, self.now)
             with patch("backend.app.main.utc_now", return_value=self.now + 2*HOUR):

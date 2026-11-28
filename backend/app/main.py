@@ -164,6 +164,8 @@ def now(request: Request, coords=Depends(delhi_coordinates)):
                  "stale": metadata["stale"] or age >= 3}
     else:
         brief = {"mean_24h_pm25_ug_m3": None, "pm25_subindex_24h": None, "valid_hours": 0}
+    # Alias of the legacy field, taken from the same value on every response path.
+    brief["mean_24h"] = brief["mean_24h_pm25_ug_m3"]
     brief["average_source"] = brief.get("source")
     brief["average_as_of"] = end.isoformat() if end else None
     brief["average_stale"] = brief.get("stale")
