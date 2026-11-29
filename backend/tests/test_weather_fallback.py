@@ -25,6 +25,19 @@ class Tests(unittest.TestCase):
             self.assertIs(w.fetch_met_weather(), series)
             self.assertEqual(fetch.call_count, 2)
             self.assertIn("CleanAirSaathi", fetch.call_args.args[0].get_header("User-agent"))
+    def test_invalid_expiry_keeps_valid_forecast_and_minimum_cache(self):
+        response = Response(json.dumps(payload))
+        response.headers = {"Expires": "unknown"}
+        with patch.object(w, "urlopen", return_value=response) as fetch, patch.object(w.time, "monotonic", return_value=100):
+            series = w.fetch_met_weather()
+            self.assertEqual(w._met_next_fetch, 10900)
+            self.assertIs(w.fetch_met_weather(), series)
+            fetch.assert_called_once()
+
+    def test_longer_provider_expiry(self):
+        with patch.object(w.time, "time", return_value=0):
+            self.assertEqual(w._met_cache_seconds("Fri, 02 Jan 1970 00:00:00 GMT"), 86400)
+
     def test_bad_units(self):
         bad = json.loads(json.dumps(payload))
         bad["properties"]["meta"]["units"]["wind_speed"] = "km/h"
