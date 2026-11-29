@@ -47,7 +47,7 @@ async def refresh(app, *, weather=False):
             if current not in series or not any(hour > current for hour in series):
                 raise ValueError("missing current or future model hours")
             if weather:
-                app.state.weather = (series, fetched)
+                app.state.weather = (series, getattr(series, "fetched_at", fetched))
             else:
                 app.state.snapshot = (series, fetched)
             delay = 3600
@@ -213,8 +213,8 @@ def hourly_weather(request: Request, hours: int = Query(48, ge=1, le=48)):
         raise HTTPException(503, "No weather forecast hours available")
     response = {**result, "as_of": hour.isoformat(), "data_mode": request.app.state.mode,
             "location": {"lat": 28.61, "lon": 77.21, "locality": "Delhi"},
-            "source": "Synthetic demonstration series" if fixture else "Open-Meteo Weather Forecast",
-            "source_url": None if fixture else "https://open-meteo.com/en/docs",
+            "source": "Synthetic demonstration series" if fixture else getattr(series, "source", "Open-Meteo Weather Forecast"),
+            "source_url": None if fixture else getattr(series, "source_url", "https://open-meteo.com/en/docs"),
             "fetched_at": None if fixture else fetched.isoformat(), "stale": now - fetched >= 3 * HOUR}
     if request.app.state.mode == "replay":
         archive = request.app.state.archive
