@@ -15,6 +15,7 @@ jobs:
           cache: pip
           cache-dependency-path: backend/requirements*.txt
       - run: python -m pip install -r backend/requirements-dev.txt
+      - run: ruff check backend
       - run: python -m unittest discover -s backend/tests -v
       - run: python -m backend.app.brief backend/data/fixtures/synthetic_day.csv
       - run: POSTGRES_PASSWORD=ci-test-password docker compose config --quiet
