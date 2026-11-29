@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
-from backend.app.main import refresh
+from backend.app.lifespan import refresh
 from backend.app.services.forecast import HOUR, forecast, parse_model
 
 
@@ -40,9 +40,9 @@ class ForecastTests(unittest.TestCase):
             if len(delays) == 2:
                 raise asyncio.CancelledError
 
-        with patch("backend.app.main.fetch_model", side_effect=[valid, OSError()]), \
-             patch("backend.app.main.utc_now", return_value=self.hour), \
-             patch("backend.app.main.asyncio.sleep", new=AsyncMock(side_effect=wait)), \
+        with patch("backend.app.lifespan.fetch_model", side_effect=[valid, OSError()]), \
+             patch("backend.app.lifespan.utc_now", return_value=self.hour), \
+             patch("backend.app.lifespan.asyncio.sleep", new=AsyncMock(side_effect=wait)), \
              self.assertRaises(asyncio.CancelledError):
             asyncio.run(refresh(app))
         self.assertEqual(delays, [3600, 300])

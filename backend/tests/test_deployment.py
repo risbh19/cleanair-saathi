@@ -48,7 +48,7 @@ class DeploymentTests(unittest.TestCase):
                 self.assertEqual(self.client.get("/health").json(), {"status": "ok", "data_mode": "fixture"})
 
     def test_live_cache_lifecycle_starts_and_stops_on_outer_app(self):
-        with patch.dict(os.environ, {"DATA_MODE": "live"}), patch("backend.app.main.refresh") as refresh:
+        with patch.dict(os.environ, {"DATA_MODE": "live"}), patch("backend.app.lifespan.refresh") as refresh:
             # Keep the asynchronous worker pending until application shutdown.
             async def pending(*args, **kwargs):
                 await asyncio.Event().wait()

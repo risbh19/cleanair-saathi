@@ -7,7 +7,8 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from backend.app.main import FIXTURE, app
+from backend.app.lifespan import FIXTURE
+from backend.app.main import app
 
 
 class WinterReplayTests(unittest.TestCase):
@@ -28,7 +29,7 @@ class WinterReplayTests(unittest.TestCase):
     def test_offline_brief_and_outlook_use_recorded_dates(self):
         directory = FIXTURE.parent / "delhi-winter-2025"
         air = json.loads((directory / "air.json").read_bytes())["hourly"]["pm2_5"]
-        with patch.dict(environ, {"DATA_MODE": "replay"}), patch("backend.app.main.refresh") as refresh:
+        with patch.dict(environ, {"DATA_MODE": "replay"}), patch("backend.app.lifespan.refresh") as refresh:
             with TestClient(app) as client:
                 self.assertEqual(client.get("/health").json()["data_mode"], "replay")
                 brief = client.get("/air/now").json()

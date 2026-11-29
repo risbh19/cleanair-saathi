@@ -1,18 +1,13 @@
 """Cached Delhi air brief and hourly forecast."""
 
-import asyncio
-from contextlib import asynccontextmanager
 from dataclasses import asdict
-from datetime import datetime, timedelta, timezone
-import json
-import logging
+from datetime import timedelta, timezone
 from os import environ
-from pathlib import Path
-from urllib.error import HTTPError
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 
+from .lifespan import lifespan, utc_now
 from .saathi import rank_plan, router as saathi_router
 from .grap import router as grap_router
 from .plans import load_or_create, router as plans_router
@@ -21,80 +16,15 @@ from .engine.actions import daily_actions
 from .households import reload_profile
 from .households import router as households_router
 from .services.aqi import pm25_subindex
-from .services.stations import refresh_stations, station_summary
-from .services.weather import fetch_weather, parse_weather, weather_window
+from .services.stations import station_summary
+from .services.weather import weather_window
 from .engine.indoor import RoomScenario, simulate
 from .request_limits import limit_expensive_routes
 from .community import router as community_router
-from .brief import air_brief, load_csv
-from .services.forecast import HOUR, fetch_model, forecast, parse_model
+from .brief import air_brief
+from .services.forecast import HOUR, forecast
 
-FIXTURE = Path(__file__).resolve().parents[1] / "data/fixtures/synthetic_day.csv"
 SOURCE_URL = "https://airquality.cpcb.gov.in/ccr_docs/About_AQI.pdf"
-
-
-def utc_now():
-    return datetime.now(timezone.utc)
-
-
-async def refresh(app, *, weather=False):
-    fetch = fetch_weather if weather else fetch_model
-    while True:
-        try:
-            series = await asyncio.to_thread(fetch)
-            fetched = utc_now()
-            current = fetched.replace(minute=0, second=0, microsecond=0)
-            if current not in series or not any(hour > current for hour in series):
-                raise ValueError("missing current or future model hours")
-            if weather:
-                app.state.weather = (series, getattr(series, "fetched_at", fetched))
-            else:
-                app.state.snapshot = (series, fetched)
-            delay = 3600
-        except (OSError, ValueError, KeyError, TypeError, OverflowError) as exc:
-            # Log only the numeric HTTP status, never provider URLs, bodies or headers.
-            failure = f"HTTPError (status={exc.code})" if isinstance(exc, HTTPError) else type(exc).__name__
-            logging.getLogger(__name__).warning("%s refresh failed: %s", "Delhi weather" if weather else "Delhi air", failure)
-            delay = 300
-        await asyncio.sleep(delay)
-
-
-@asynccontextmanager
-async def lifespan(app: FastAPI):
-    mode = environ.get("DATA_MODE", "fixture")
-    app.state.mode = mode
-    app.state.snapshot = None
-    app.state.weather = None
-    app.state.stations = {}
-    if mode == "fixture":
-        observations = load_csv(FIXTURE)
-        end = max(observations)
-        observations.update(load_csv(FIXTURE.with_name("synthetic_forecast.csv")))
-        app.state.snapshot = (observations, end)
-        weather = parse_weather(json.loads(FIXTURE.with_name("synthetic_weather.json").read_text(encoding="utf-8")))
-        app.state.weather = (weather, end)
-        yield
-    elif mode == "replay":
-        folder = FIXTURE.parent / "delhi-winter-2025"
-        def read(name):
-            return json.loads((folder / name).read_text(encoding="utf-8"))
-        app.state.archive = read("manifest.json")
-        reference = datetime.fromisoformat(app.state.archive["as_of"])
-        app.state.snapshot = (parse_model(read("air.json")), reference)
-        app.state.weather = (parse_weather(read("weather.json")), reference)
-        yield
-    elif mode == "live":
-        tasks = [asyncio.create_task(refresh(app)), asyncio.create_task(refresh(app, weather=True))]
-        if key := environ.get("OPENAQ_API_KEY"):
-            tasks.append(asyncio.create_task(refresh_stations(app, key)))
-        try:
-            yield
-        finally:
-            for task in tasks:
-                task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
-    else:
-        raise RuntimeError("DATA_MODE must be fixture, replay or live")
 
 
 app = FastAPI(title="CleanAir Saathi", version="0.2.0", lifespan=lifespan)
@@ -232,16 +162,11 @@ def today_plan(request: Request, response: Response, profile=Depends(reload_prof
 
 
 def plan_with_indoor_example(request, profile):
-    band, as_of, actions = generate_plan(request, profile)
+    brief = profile_air_brief(request, profile)
+    band, as_of, actions = generate_plan(request, profile, brief)
     if not profile["purifier_cadr_m3h"] or as_of is None:
         return band, as_of, actions
-    try:
-        brief = now(request, (profile["lat"], profile["lon"]))
-    except HTTPException as exc:
-        if exc.status_code != 503:
-            raise
-        brief = None
-    if brief and brief["as_of"] == as_of and (request.app.state.mode != "live" or not brief["stale"]):
+    if brief and (request.app.state.mode != "live" or not brief["stale"]):
         outdoor = brief.get("hourly_pm25_ug_m3")
         if (outdoor is not None and 0 <= outdoor <= 10000 and
                 profile["room_area_m2"] >= 1 and 1 <= profile["ceiling_m"] <= 15):
@@ -255,13 +180,16 @@ def plan_with_indoor_example(request, profile):
     return band, as_of, actions
 
 
-def generate_plan(request, profile):
+def profile_air_brief(request: Request, profile: dict) -> dict | None:
     try:
-        brief = now(request, (profile["lat"], profile["lon"]))
+        return now(request, (profile["lat"], profile["lon"]))
     except HTTPException as exc:
         if exc.status_code != 503:
             raise
-        brief = None
+        return None
+
+
+def generate_plan(request: Request, profile: dict, brief: dict | None):
     band = None
     if brief and (request.app.state.mode != "live" or not brief["stale"]):
         estimate = brief["hourly_subindex_estimate"]
