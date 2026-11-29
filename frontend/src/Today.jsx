@@ -270,7 +270,7 @@ export default function Today({ profile, openProfile, headers }) {
                         "January 2025 replay · Open-Meteo weather archive",
                         "जनवरी 2025 रीप्ले · Open-Meteo मौसम संग्रह",
                       )
-                    : t("Weather data by Open-Meteo", "मौसम डेटा · Open-Meteo")}
+                    : t("Weather data · ", "मौसम डेटा · ") + weather.data.source}
                 </a>
               )}
               {" · "}
