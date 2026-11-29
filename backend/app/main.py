@@ -8,6 +8,7 @@ import json
 import logging
 from os import environ
 from pathlib import Path
+from urllib.error import HTTPError
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
@@ -51,7 +52,9 @@ async def refresh(app, *, weather=False):
                 app.state.snapshot = (series, fetched)
             delay = 3600
         except (OSError, ValueError, KeyError, TypeError, OverflowError) as exc:
-            logging.getLogger(__name__).warning("%s refresh failed: %s", "Delhi weather" if weather else "Delhi air", type(exc).__name__)
+            # Log only the numeric HTTP status, never provider URLs, bodies or headers.
+            failure = f"HTTPError (status={exc.code})" if isinstance(exc, HTTPError) else type(exc).__name__
+            logging.getLogger(__name__).warning("%s refresh failed: %s", "Delhi weather" if weather else "Delhi air", failure)
             delay = 300
         await asyncio.sleep(delay)
 
