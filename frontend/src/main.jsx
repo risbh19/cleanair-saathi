@@ -86,9 +86,19 @@ function Dashboard({ lang, setLang }) {
       </nav>
       <main>
         {/* Always available: navigator.onLine can report true while offline. */}
-        {page !== "demo" && <button onClick={() => go("demo")}>{t("Open offline demo", "ऑफ़लाइन डेमो खोलें")}</button>}
+        {page !== "demo" && (
+          <button onClick={() => go("demo")}>
+            {t("Open offline demo", "ऑफ़लाइन डेमो खोलें")}
+          </button>
+        )}
         {page === "demo" && <OfflineDemo lang={lang} />}
-        {page === "community" && <Community key={profile?.id || "guest"} profile={profile} headers={headers} />}
+        {page === "community" && (
+          <Community
+            key={profile?.id || "guest"}
+            profile={profile}
+            headers={headers}
+          />
+        )}
         {page === "today" && (
           <Today
             headers={headers}
