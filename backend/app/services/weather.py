@@ -67,6 +67,18 @@ def parse_met_weather(payload):
     return WeatherSeries(parse_weather({"hourly": hourly, "hourly_units": {"time": "unixtime", **UNITS}}))
 
 
+def _met_cache_seconds(expires):
+    minimum = 3 * 60 * 60
+    if expires:
+        try:
+            expiry = parsedate_to_datetime(expires)
+            if expiry.utcoffset() is not None:
+                return max(minimum, expiry.timestamp() - time.time())
+        except (ValueError, TypeError, OverflowError, OSError):
+            pass
+    return minimum
+
+
 def fetch_met_weather():
     global _met_cache, _met_next_fetch
     if time.monotonic() < _met_next_fetch:
@@ -74,20 +86,19 @@ def fetch_met_weather():
             raise OSError("MET Norway retry cooling down")
         return _met_cache
     # Delhi is outside the Nordic region: identical requests at most every three hours.
-    _met_next_fetch = time.monotonic() + 10800
+    _met_next_fetch = time.monotonic() + _met_cache_seconds(None)
     request = Request(
         "https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=28.61&lon=77.21",
         headers={"User-Agent": "CleanAirSaathi/0.2 https://github.com/risbh19/cleanair-saathi"},
     )
     with urlopen(request, timeout=12) as response:
-        if expires := response.headers.get("Expires"):
-            wait = max(10800, parsedate_to_datetime(expires).timestamp() - time.time())
-            _met_next_fetch = time.monotonic() + wait
+        expires = response.headers.get("Expires")
         series = parse_met_weather(json.load(response))
     current = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
     if current not in series or not any(hour > current for hour in series):
         raise ValueError("missing current or future MET Norway hours")
     series.fetched_at = datetime.now(timezone.utc)
+    _met_next_fetch = time.monotonic() + _met_cache_seconds(expires)
     _met_cache = series
     return series
 
