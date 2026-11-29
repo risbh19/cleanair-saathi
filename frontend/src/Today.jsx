@@ -1,5 +1,8 @@
-import React, { useContext, useEffect, useState } from "react";
+import React, { useContext, useState } from "react";
 import { api, Language, Source, timeLabel, useText } from "./shared";
+
+import { useAir } from "./useAir";
+import RequestStatus from "./RequestStatus";
 
 const bands = {
   Good: "अच्छा",
@@ -9,36 +12,6 @@ const bands = {
   "Very poor": "बहुत खराब",
   Severe: "गंभीर",
 };
-
-function useAir(path, headers) {
-  const [data, setData] = useState(null);
-  const [error, setError] = useState(false);
-  const [attempt, retry] = useState(0);
-  useEffect(() => {
-    const controller = new AbortController();
-    setData(null);
-    setError(false);
-    api(path, { headers, signal: controller.signal })
-      .then(setData)
-      .catch((e) => {
-        if (e.name !== "AbortError") setError(true);
-      });
-    return () => controller.abort();
-  }, [path, attempt, headers]);
-  return { data, setData, error, retry: () => retry((n) => n + 1) };
-}
-
-function Status({ request }) {
-  const t = useText();
-  return request.error ? (
-    <div role="alert">
-      {t("Data unavailable.", "डेटा उपलब्ध नहीं है।")}{" "}
-      <button onClick={request.retry}>{t("Retry", "फिर कोशिश करें")}</button>
-    </div>
-  ) : (
-    <p role="status">{t("Loading…", "लोड हो रहा है…")}</p>
-  );
-}
 
 export default function Today({ profile, openProfile, headers }) {
   const t = useText(),
@@ -86,7 +59,7 @@ export default function Today({ profile, openProfile, headers }) {
       <section className="brief">
         <h2>{t("Current PM2.5", "वर्तमान PM2.5")}</h2>
         {!n ? (
-          <Status request={now} />
+          <RequestStatus request={now} />
         ) : (
           <>
             <div className="reading">
@@ -142,7 +115,7 @@ export default function Today({ profile, openProfile, headers }) {
             : t("Delhi-NCR GRAP status", "दिल्ली-एनसीआर GRAP स्थिति")}
         </h2>
         {!grap.data ? (
-          <Status request={grap} />
+          <RequestStatus request={grap} />
         ) : grap.data.order ? (
           <>
             <strong>
@@ -208,7 +181,7 @@ export default function Today({ profile, openProfile, headers }) {
             : t("48-hour forecast", "48 घंटे का पूर्वानुमान")}
         </h2>
         {!f ? (
-          <Status request={forecast} />
+          <RequestStatus request={forecast} />
         ) : (
           <>
             <Source data={f} />
@@ -257,7 +230,7 @@ export default function Today({ profile, openProfile, headers }) {
       <section className="panel">
         <h2>{t("Delhi weather forecast", "दिल्ली का मौसम पूर्वानुमान")}</h2>
         {!weather.data ? (
-          <Status request={weather} />
+          <RequestStatus request={weather} />
         ) : (
           <>
             <p className="source">
@@ -270,7 +243,8 @@ export default function Today({ profile, openProfile, headers }) {
                         "January 2025 replay · Open-Meteo weather archive",
                         "जनवरी 2025 रीप्ले · Open-Meteo मौसम संग्रह",
                       )
-                    : t("Weather data · ", "मौसम डेटा · ") + weather.data.source}
+                    : t("Weather data · ", "मौसम डेटा · ") +
+                      weather.data.source}
                 </a>
               )}
               {" · "}
@@ -374,7 +348,7 @@ function DailyPlan({ headers }) {
     <section className="panel">
       <h2>{t("Household action plan", "परिवार की कार्ययोजना")}</h2>
       {!plan.data ? (
-        <Status request={plan} />
+        <RequestStatus request={plan} />
       ) : (
         <>
           <p>
@@ -409,12 +383,47 @@ function DailyPlan({ headers }) {
               <li key={action.id}>
                 <strong>{action[lang].title}</strong>
                 <p>{action[lang].step}</p>
-                {action.indoor_example && <details><summary>
-                  {t("Modeled overnight dose difference", "रात की अनुमानित मात्रा का अंतर")} · {Number(action.indoor_example.avoided_inhaled_pm25_ug.toPrecision(2))} µg
-                </summary><p>{t("Eight hours at the plan’s outdoor PM2.5 level, closed windows, purifier on versus off.", "योजना के बाहरी PM2.5 स्तर पर आठ घंटे, बंद खिड़कियाँ, प्यूरिफ़ायर चालू और बंद होने की तुलना।")}</p>
-                <p>{action.indoor_example.assumptions.outdoor_pm25_ug_m3[0]} µg/m³ · {action.indoor_example.room_volume_m3.toFixed(1)} m³ · CADR {action.indoor_example.assumptions.purifier_cadr_m3_h} m³/h</p>
-                <a href={action.indoor_example.method_url}>{t("Model reference", "मॉडल संदर्भ")}</a></details>}
-                {!action.commute_example && !action.indoor_example && <small>{t("Impact has not been quantified for this action.", "इस काम के असर की मात्रा का अनुमान उपलब्ध नहीं है।")}</small>}
+                {action.indoor_example && (
+                  <details>
+                    <summary>
+                      {t(
+                        "Modeled overnight dose difference",
+                        "रात की अनुमानित मात्रा का अंतर",
+                      )}{" "}
+                      ·{" "}
+                      {Number(
+                        action.indoor_example.avoided_inhaled_pm25_ug.toPrecision(
+                          2,
+                        ),
+                      )}{" "}
+                      µg
+                    </summary>
+                    <p>
+                      {t(
+                        "Eight hours at the plan’s outdoor PM2.5 level, closed windows, purifier on versus off.",
+                        "योजना के बाहरी PM2.5 स्तर पर आठ घंटे, बंद खिड़कियाँ, प्यूरिफ़ायर चालू और बंद होने की तुलना।",
+                      )}
+                    </p>
+                    <p>
+                      {action.indoor_example.assumptions.outdoor_pm25_ug_m3[0]}{" "}
+                      µg/m³ · {action.indoor_example.room_volume_m3.toFixed(1)}{" "}
+                      m³ · CADR{" "}
+                      {action.indoor_example.assumptions.purifier_cadr_m3_h}{" "}
+                      m³/h
+                    </p>
+                    <a href={action.indoor_example.method_url}>
+                      {t("Model reference", "मॉडल संदर्भ")}
+                    </a>
+                  </details>
+                )}
+                {!action.commute_example && !action.indoor_example && (
+                  <small>
+                    {t(
+                      "Impact has not been quantified for this action.",
+                      "इस काम के असर की मात्रा का अनुमान उपलब्ध नहीं है।",
+                    )}
+                  </small>
+                )}
                 {action.commute_example && (
                   <CommuteImpact example={action.commute_example} />
                 )}
