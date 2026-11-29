@@ -2,7 +2,10 @@
 import json
 import math
 from datetime import datetime, timezone
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
+from email.utils import parsedate_to_datetime
+import logging
+import time
 
 from .forecast import HOUR
 
@@ -36,9 +39,69 @@ def parse_weather(payload):
     return series
 
 
+class WeatherSeries(dict):
+    source = "MET Norway Locationforecast"
+    source_url = "https://api.met.no/doc/License"
+
+
+_met_cache = None
+_met_next_fetch = 0.0
+
+
+def parse_met_weather(payload):
+    properties = payload["properties"]
+    expected = {"air_temperature": "celsius", "relative_humidity": "%", "wind_speed": "m/s"}
+    if any(properties["meta"]["units"].get(k) != v for k, v in expected.items()):
+        raise ValueError("unexpected MET Norway units")
+    hourly = {"time": [], **{key: [] for key in UNITS}}
+    for point in properties["timeseries"]:
+        stamp = datetime.fromisoformat(point["time"].replace("Z", "+00:00"))
+        if stamp.utcoffset() is None or stamp.timestamp() % 3600:
+            raise ValueError("expected UTC hours")
+        values = point["data"]["instant"]["details"]
+        hourly["time"].append(int(stamp.timestamp()))
+        hourly["temperature_2m"].append(values.get("air_temperature"))
+        hourly["relative_humidity_2m"].append(values.get("relative_humidity"))
+        hourly["wind_speed_10m"].append(values.get("wind_speed"))
+        hourly["boundary_layer_height"].append(None)
+    return WeatherSeries(parse_weather({"hourly": hourly, "hourly_units": {"time": "unixtime", **UNITS}}))
+
+
+def fetch_met_weather():
+    global _met_cache, _met_next_fetch
+    if time.monotonic() < _met_next_fetch:
+        if _met_cache is None:
+            raise OSError("MET Norway retry cooling down")
+        return _met_cache
+    # Delhi is outside the Nordic region: identical requests at most every three hours.
+    _met_next_fetch = time.monotonic() + 10800
+    request = Request(
+        "https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=28.61&lon=77.21",
+        headers={"User-Agent": "CleanAirSaathi/0.2 https://github.com/risbh19/cleanair-saathi"},
+    )
+    with urlopen(request, timeout=12) as response:
+        if expires := response.headers.get("Expires"):
+            wait = max(10800, parsedate_to_datetime(expires).timestamp() - time.time())
+            _met_next_fetch = time.monotonic() + wait
+        series = parse_met_weather(json.load(response))
+    current = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    if current not in series or not any(hour > current for hour in series):
+        raise ValueError("missing current or future MET Norway hours")
+    series.fetched_at = datetime.now(timezone.utc)
+    _met_cache = series
+    return series
+
+
 def fetch_weather():
-    with urlopen(FEED, timeout=12) as response:
-        return parse_weather(json.load(response))
+    try:
+        with urlopen(FEED, timeout=12) as response:
+            return parse_weather(json.load(response))
+    except (OSError, ValueError, KeyError, TypeError, OverflowError) as exc:
+        logging.getLogger(__name__).warning(
+            "Open-Meteo weather unavailable (%s); trying MET Norway",
+            type(exc).__name__,
+        )
+        return fetch_met_weather()
 
 
 def weather_window(series, first, count):
